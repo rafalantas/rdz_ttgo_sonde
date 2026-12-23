@@ -695,6 +695,9 @@ void ConnSondehub::sondehub_send_data(SondeInfo * s) {
         return;
     }
 
+    // Pilotsonde has no serial number and SondeHub does not know the type: don't upload
+    if (realtype == STYPE_PILOT) return;
+
     // Check if current sonde data is valid. If not, don't do anything....
     if (*s->d.ser == 0 || s->d.validID == 0 ) return;     // Don't send anything without serial number
     if (((int)s->d.lat == 0) && ((int)s->d.lon == 0)) return;     // Sometimes these values are zeroes. Don't send those to the sondehub

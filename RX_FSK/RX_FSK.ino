@@ -272,6 +272,9 @@ void setupChannelList() {
     else if (space[1] == '3') {
       type = STYPE_MP3H;
     }
+    else if (space[1] == 'P') {
+      type = STYPE_PILOT;
+    }
     else continue;
     int active = space[3] == '+' ? 1 : 0;
     if (space[4] == ' ') {
@@ -834,6 +837,10 @@ struct st_configitems config_list[] = {
   {"m10m20.rxbw", 0, &sonde.config.m10m20.rxbw},
   {"mp3h.agcbw", 0, &sonde.config.mp3h.agcbw},
   {"mp3h.rxbw", 0, &sonde.config.mp3h.rxbw},
+  {"pilot.agcbw", 0, &sonde.config.pilot.agcbw},
+  {"pilot.rxbw", 0, &sonde.config.pilot.rxbw},
+  {"pilot.agcbw", 0, &sonde.config.pilot.agcbw},
+  {"pilot.rxbw", 0, &sonde.config.pilot.rxbw},
   {"ephftp", 79, &sonde.config.ephftp},
   /* APRS settings */
   {"call", 9, sonde.config.call},
