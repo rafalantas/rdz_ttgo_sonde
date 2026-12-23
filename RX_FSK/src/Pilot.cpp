@@ -23,8 +23,14 @@ static bool syncInverted = false;
  * offsets around the channel frequency, and through both polarities of the sync
  * word, and stays where a frame was decoded. */
 #define OFS_STEP_HZ 1500
-#define OFS_MAX 6
-static int ofsStep = 0;
+#define SEARCH_MS 650     // dwell per offset and polarity while searching (frames come every 500 ms)
+/* Real sondes sit several kHz below their nominal frequency (found at -5..-7.5 kHz), so
+ * the search starts there and works outwards. The position in this list is kept between
+ * visits to the channel (the scanner leaves it after the no-reception timeout). */
+static const int8_t ofsOrder[] = { -4, -5, -3, -6, -2, -1, 0, 1, 2, 3, 4, 5, 6 };
+#define OFS_N (int)(sizeof(ofsOrder)/sizeof(ofsOrder[0]))
+static int ofsIdx = 0;
+static int ofsStep = ofsOrder[0];
 static bool locked = false;
 static uint8_t missCnt = 0;
 static float baseFreq = 0;
@@ -161,7 +167,7 @@ int Pilot::receive() {
 	unsigned long t0 = millis();
 	LOG_D(TAG, "Pilot::receive() start at %ld\n", t0);
 	// frames come twice a second
-	while( millis() - t0 < 1100 + ((retval!=RX_TIMEOUT) ? 1000 : 0) ) {
+	while( millis() - t0 < (locked ? 1100 : SEARCH_MS) + ((retval!=RX_TIMEOUT) ? 1000 : 0) ) {
 		uint8_t status = radio.fifoStatus();
 		if(status & FIFO_OVERRUN) LOG_W(TAG, "FIFO overflow\n");
 		if(status & FIFO_PAYLOAD_READY) radio.clearIRQFlags();
@@ -201,7 +207,8 @@ int Pilot::receive() {
 		if(!syncInverted) syncInverted = true;
 		else {
 			syncInverted = false;
-			if(++ofsStep > OFS_MAX) ofsStep = -OFS_MAX;
+			if(++ofsIdx >= OFS_N) ofsIdx = 0;
+			ofsStep = ofsOrder[ofsIdx];
 		}
 		syncByte[0] = syncInverted ? 0x54 : 0xAB;
 		radio.setFrequency(baseFreq + (float)(ofsStep * OFS_STEP_HZ));
