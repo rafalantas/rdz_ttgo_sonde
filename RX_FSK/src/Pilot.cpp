@@ -17,6 +17,18 @@
 static uint8_t syncByte[2] = { 0xAB, 0xAB };
 static bool syncInverted = false;
 
+/* The sonde's frequency is not known to better than a few kHz (the sonde drifts and
+ * so does the radio's crystal), but the demodulator needs it within about the FSK
+ * deviation (+/-2.2 kHz). Without a frame the receiver therefore steps through
+ * offsets around the channel frequency, and through both polarities of the sync
+ * word, and stays where a frame was decoded. */
+#define OFS_STEP_HZ 1500
+#define OFS_MAX 6
+static int ofsStep = 0;
+static bool locked = false;
+static uint8_t missCnt = 0;
+static float baseFreq = 0;
+
 static decoderSetupCfg pilotSetupCfg = {
 	.bitrate = 4800,
 	.rx_cfg = 0x00,
@@ -47,7 +59,8 @@ int Pilot::setup(float frequency, int /*type*/)
 		return 1;
 	}
 	LOG_D(TAG, "Pilot: setting RX frequency to %f\n", frequency);
-	int res = radio.setFrequency(frequency);
+	baseFreq = frequency;
+	int res = radio.setFrequency(frequency + (float)(ofsStep * OFS_STEP_HZ));
 
 	syncByte[0] = syncInverted ? 0x54 : 0xAB;
 	if(DecoderBase::setup(pilotSetupCfg, sonde.config.pilot.agcbw, sonde.config.pilot.rxbw)!=0) {
@@ -91,7 +104,7 @@ static int decodeframe(const uint8_t *data)
 	if(!pilotCheckCRC(data)) return 2;
 	PilotData p;
 	int err = pilotDecode(data, p);
-	if(err == PILOT_ERR_NOFIX) { LOG_D(TAG, "no GPS fix (sats %d)\n", p.sats); return 2; }
+	if(err == PILOT_ERR_NOFIX) { LOG_I(TAG, "no GPS fix (sats %d)\n", p.sats); return 2; }
 	if(err != PILOT_OK) return 2;
 
 	SondeData *si = &(sonde.si()->d);
@@ -134,7 +147,7 @@ void Pilot::processPilotdata(uint8_t dt)
 			headerDetected = true;
 			int rssi = radio.getRSSI();
 			int afc = radio.getAFC();
-			LOG_D(TAG, "SYNC%s RSSI=%d AFC=%d\n", parser.inverted ? " (inverted)" : "", rssi, afc);
+			LOG_I(TAG, "SYNC%s RSSI=%d AFC=%d\n", parser.inverted ? " (inverted)" : "", rssi, afc);
 			sonde.si()->rssi = rssi;
 			sonde.si()->afc = afc;
 		}
@@ -168,6 +181,8 @@ int Pilot::receive() {
 					uint32_t fr = sonde.si()->d.time*2 + sonde.si()->d.msec/500;
 					if(fr != lastFrame) {   // new frame
 						lastFrame = fr;
+						if(!locked) LOG_I(TAG, "locked: offset %d Hz, sync %s\n", ofsStep * OFS_STEP_HZ, syncInverted ? "inverted" : "normal");
+						locked = true; missCnt = 0;
 						return RX_OK;
 					}
 				}
@@ -175,11 +190,21 @@ int Pilot::receive() {
 			delay(2);
 		}
 	}
+	// show the received signal strength even without a decodable frame (tuning aid)
+	sonde.si()->rssi = radio.getRSSI();
+	sonde.si()->afc = radio.getAFC();
 	LOG_D(TAG, "receive: AFC is %d, RSSI is %.1f\n", (int)radio.getAFC(), radio.getRSSI()/2.0);
 	if(retval == RX_TIMEOUT) {
-		// nothing at all: try the other polarity of the hardware sync word next time.
-		syncInverted = !syncInverted;
+		// nothing at all: keep searching (or, after a lock, give up after 6 misses in a row)
+		if(locked && ++missCnt < 6) return retval;
+		locked = false; missCnt = 0;
+		if(!syncInverted) syncInverted = true;
+		else {
+			syncInverted = false;
+			if(++ofsStep > OFS_MAX) ofsStep = -OFS_MAX;
+		}
 		syncByte[0] = syncInverted ? 0x54 : 0xAB;
+		radio.setFrequency(baseFreq + (float)(ofsStep * OFS_STEP_HZ));
 		radio.setSyncConf(pilotSetupCfg.sync_cfg, pilotSetupCfg.sync_len, pilotSetupCfg.sync_data);
 		radio.startRX();
 		parser.reset();
